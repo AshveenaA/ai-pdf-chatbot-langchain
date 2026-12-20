@@ -52,8 +52,7 @@ Question: {query}
 
 ##chat
 llm = ChatGoogleGenerativeAI(
-    model=os.getenv("GOOGLE_MODEL_NAME"),
-    temperature=0.2,
+    model=os.getenv("GOOGLE_MODEL_NAME")
 )
 response = llm.invoke(prompt)
 print(response.content)
