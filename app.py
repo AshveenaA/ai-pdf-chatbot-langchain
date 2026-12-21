@@ -16,40 +16,45 @@ from langchain_google_genai import (
 from langchain_core.vectorstores import InMemoryVectorStore
 
 
-# -----------------------------------
-# 1. Load environment variables
-# -----------------------------------
+# ==========================================
+# 1. LOAD ENVIRONMENT VARIABLES
+# ==========================================
 
 load_dotenv()
 
 st.set_page_config(
-    page_title="PDF Question Answering",
+    page_title="Conversational PDF Chatbot",
     page_icon="📄",
     layout="wide"
 )
 
-st.title("📄 PDF Question & Answer")
-st.write("Upload a PDF and ask questions about its content.")
+st.title("📄 Conversational PDF Chatbot")
+
+st.write(
+    "Upload your PDF and ask questions. "
+    "The chatbot remembers your previous conversation."
+)
 
 
-# -----------------------------------
-# 2. Check API key
-# -----------------------------------
+# ==========================================
+# 2. CHECK GOOGLE API KEY
+# ==========================================
 
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
+
 GOOGLE_MODEL_NAME = os.getenv(
     "GOOGLE_MODEL_NAME",
     "gemini-2.5-flash"
 )
 
 if not GOOGLE_API_KEY:
-    st.error("GOOGLE_API_KEY not found in .env file.")
+    st.error("GOOGLE_API_KEY is missing in your .env file.")
     st.stop()
 
 
-# -----------------------------------
-# 3. Initialize Gemini models
-# -----------------------------------
+# ==========================================
+# 3. INITIALIZE GEMINI MODELS
+# ==========================================
 
 @st.cache_resource
 def load_models():
@@ -67,16 +72,18 @@ def load_models():
 
 
 try:
+
     embeddings, llm = load_models()
 
 except Exception as e:
+
     st.error(f"Model initialization error: {e}")
     st.stop()
 
 
-# -----------------------------------
-# 4. Initialize session state
-# -----------------------------------
+# ==========================================
+# 4. INITIALIZE SESSION STATE
+# ==========================================
 
 if "vectorstore" not in st.session_state:
     st.session_state.vectorstore = None
@@ -84,13 +91,13 @@ if "vectorstore" not in st.session_state:
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
-if "uploaded_file" not in st.session_state:
-    st.session_state.uploaded_file = None
+if "uploaded_file_id" not in st.session_state:
+    st.session_state.uploaded_file_id = None
 
 
-# -----------------------------------
-# 5. Extract text and create vectors
-# -----------------------------------
+# ==========================================
+# 5. DOCUMENT PROCESSING FUNCTION
+# ==========================================
 
 def doc_process(file_path):
 
@@ -102,7 +109,7 @@ def doc_process(file_path):
     if not docs:
         raise ValueError("No pages found in PDF.")
 
-    # Split document
+    # Split document into chunks
     text_splitter = RecursiveCharacterTextSplitter(
         chunk_size=1000,
         chunk_overlap=200
@@ -116,9 +123,10 @@ def doc_process(file_path):
         )
 
     st.write(f"Pages loaded: {len(docs)}")
+
     st.write(f"Chunks created: {len(splits)}")
 
-    # Create vector store
+    # Create embeddings and vector store
     vectorstore = InMemoryVectorStore.from_documents(
         documents=splits,
         embedding=embeddings
@@ -127,19 +135,19 @@ def doc_process(file_path):
     return vectorstore
 
 
-# -----------------------------------
-# 6. Extract plain text from Gemini
-# -----------------------------------
+# ==========================================
+# 6. EXTRACT TEXT FROM GEMINI RESPONSE
+# ==========================================
 
 def extract_answer(result):
 
     content = result.content
 
-    # Case 1: Normal string response
+    # Normal text response
     if isinstance(content, str):
         return content
 
-    # Case 2: List of content blocks
+    # Structured response
     if isinstance(content, list):
 
         text_parts = []
@@ -149,9 +157,13 @@ def extract_answer(result):
             if isinstance(block, dict):
 
                 if block.get("type") == "text":
-                    text_parts.append(block.get("text", ""))
+
+                    text_parts.append(
+                        block.get("text", "")
+                    )
 
             elif isinstance(block, str):
+
                 text_parts.append(block)
 
         return "\n".join(text_parts)
@@ -159,9 +171,30 @@ def extract_answer(result):
     return str(content)
 
 
-# -----------------------------------
-# 7. Upload PDF
-# -----------------------------------
+# ==========================================
+# 7. CONVERSATION HISTORY FUNCTION
+# ==========================================
+
+def get_conversation_history():
+
+    history = []
+
+    for message in st.session_state.messages:
+
+        role = message["role"]
+
+        content = message["content"]
+
+        history.append(
+            f"{role.upper()}: {content}"
+        )
+
+    return "\n".join(history)
+
+
+# ==========================================
+# 8. PDF UPLOAD SECTION
+# ==========================================
 
 uploaded_file = st.file_uploader(
     "Upload your PDF document",
@@ -170,11 +203,15 @@ uploaded_file = st.file_uploader(
 
 if uploaded_file is not None:
 
-    # Process only a new upload
-    if (
-        st.session_state.uploaded_file
-        != uploaded_file.file_id
-    ):
+    # Identify uploaded file using its content
+    import hashlib
+
+    file_hash = hashlib.sha256(
+        uploaded_file.getvalue()
+    ).hexdigest()
+
+    # Process only when a new PDF is uploaded
+    if file_hash != st.session_state.uploaded_file_id:
 
         try:
 
@@ -192,17 +229,16 @@ if uploaded_file is not None:
             try:
 
                 with st.spinner(
-                    "Reading and processing your PDF..."
+                    "Processing your PDF..."
                 ):
 
                     vectorstore = doc_process(temp_path)
 
                 st.session_state.vectorstore = vectorstore
 
-                st.session_state.uploaded_file = (
-                    uploaded_file.file_id
-                )
+                st.session_state.uploaded_file_id = file_hash
 
+                # Clear old conversation for new PDF
                 st.session_state.messages = []
 
                 st.success(
@@ -216,12 +252,14 @@ if uploaded_file is not None:
 
         except Exception as e:
 
-            st.error(f"PDF processing error: {e}")
+            st.error(
+                f"PDF processing error: {str(e)}"
+            )
 
 
-# -----------------------------------
-# 8. Chat interface
-# -----------------------------------
+# ==========================================
+# 9. CHAT INTERFACE
+# ==========================================
 
 if st.session_state.vectorstore is not None:
 
@@ -229,44 +267,51 @@ if st.session_state.vectorstore is not None:
 
     st.subheader("💬 Chat with your PDF")
 
-    # Display chat history
+    # Display previous conversation
     for message in st.session_state.messages:
 
         with st.chat_message(message["role"]):
+
             st.markdown(message["content"])
 
-    # Get user question
+    # User input
     query = st.chat_input(
-        "Ask something about your PDF..."
+        "Ask a question about your PDF or conversation..."
     )
 
     if query:
 
-        # Display user message
+        # Save user question
         st.session_state.messages.append({
             "role": "user",
             "content": query
         })
 
         with st.chat_message("user"):
+
             st.markdown(query)
 
         try:
 
-            # -----------------------------------
-            # 9. Similarity search
-            # -----------------------------------
+            # ==================================
+            # 10. GET CONVERSATION HISTORY
+            # ==================================
+
+            # Exclude current question because it is
+            # already stored in messages.
+            history = get_conversation_history()
+
+            # ==================================
+            # 11. RETRIEVE RELEVANT PDF CONTENT
+            # ==================================
 
             with st.spinner(
-                "Searching relevant document content..."
+                "Searching your PDF..."
             ):
 
-                docs = (
-                    st.session_state.vectorstore
-                    .similarity_search(
-                        query,
-                        k=4
-                    )
+                docs = st.session_state.vectorstore.similarity_search(
+                    query,
+                    k=4
                 )
 
             context = "\n\n".join(
@@ -274,36 +319,67 @@ if st.session_state.vectorstore is not None:
                 for doc in docs
             )
 
-            # -----------------------------------
-            # 10. Create RAG prompt
-            # -----------------------------------
+            # ==================================
+            # 12. CREATE CONVERSATIONAL RAG PROMPT
+            # ==================================
 
             prompt = f"""
-You are a helpful PDF question-answering assistant.
+You are an intelligent conversational PDF assistant.
 
-Answer the user's question using ONLY the
-provided document context.
+You have access to:
+1. The uploaded PDF document.
+2. The previous conversation history.
 
-Instructions:
-1. Give a clear and accurate answer.
-2. Do not invent information.
-3. If the answer is not available in the context,
-   respond with "I don't know based on the document."
-4. Do not repeat the question.
-5. Keep the answer relevant and concise.
+CONVERSATION HISTORY:
+{history}
 
-Document Context:
+RETRIEVED DOCUMENT CONTEXT:
 {context}
 
-User Question:
+CURRENT USER QUESTION:
 {query}
 
-Answer:
+
+INSTRUCTIONS:
+
+1. Understand the user's current question.
+
+2. If the user asks about previous questions,
+   previous answers, or conversation details,
+   use the CONVERSATION HISTORY.
+
+3. If the user asks about the uploaded PDF,
+   use the RETRIEVED DOCUMENT CONTEXT.
+
+4. If the user uses references such as:
+   "it", "that", "this", "the first question",
+   or "what I asked before", understand them
+   using conversation history.
+
+5. If the user asks a follow-up question about
+   something discussed earlier, use both the
+   conversation history and relevant PDF context.
+
+6. Do not invent information.
+
+7. For PDF questions, if the answer is not
+   available in the document context, say:
+   "I don't know based on the document."
+
+8. Answer clearly and directly.
+
+9. Do not repeat the user's question.
+
+10. Do not display Python dictionaries, metadata,
+    signatures, or raw response structures.
+
+
+ANSWER:
 """
 
-            # -----------------------------------
-            # 11. Generate Gemini response
-            # -----------------------------------
+            # ==================================
+            # 13. GENERATE GEMINI RESPONSE
+            # ==================================
 
             with st.chat_message("assistant"):
 
@@ -313,15 +389,21 @@ Answer:
 
                     result = llm.invoke(prompt)
 
-                    # Extract only text content
                     answer = extract_answer(result)
 
                     if not answer.strip():
-                        answer = "No text answer was returned."
+
+                        answer = (
+                            "Sorry, I couldn't generate "
+                            "a text response."
+                        )
 
                 st.markdown(answer)
 
-            # Save assistant response
+            # ==================================
+            # 14. SAVE ASSISTANT RESPONSE
+            # ==================================
+
             st.session_state.messages.append({
                 "role": "assistant",
                 "content": answer
@@ -334,16 +416,20 @@ Answer:
             )
 
 
-# -----------------------------------
-# 12. Reset application
-# -----------------------------------
+# ==========================================
+# 15. RESET CHAT AND DOCUMENT
+# ==========================================
 
 if st.session_state.vectorstore is not None:
 
-    if st.button("🗑️ Reset document and chat"):
+    st.divider()
+
+    if st.button("🗑️ Reset document and conversation"):
 
         st.session_state.vectorstore = None
+
         st.session_state.messages = []
-        st.session_state.uploaded_file = None
+
+        st.session_state.uploaded_file_id = None
 
         st.rerun()
